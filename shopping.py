@@ -281,7 +281,12 @@ def verify_product(candidate: dict, parsed: dict, domains):
             return None, "no_match"
         if not base["product_name"]:
             base["product_name"] = (parsed.get("item_word") or "item").title()
-        return dict(base, check="domain"), None
+        price = snippet_price(candidate)
+        if price is not None and parsed.get("max_price") and price > parsed["max_price"]:
+            return None, "over_budget"
+        if price is not None and parsed.get("min_price") and price < parsed["min_price"]:
+            return None, "over_budget"
+        return dict(base, price=price, price_source="search" if price else None, check="domain"), None
     text_low = r.text[:200000].lower()
     if any(p in text_low for p in ["page not found", "no longer available", "404 error"]):
         return None, "broken_link"
@@ -305,7 +310,64 @@ def verify_product(candidate: dict, parsed: dict, domains):
                 check="full"), None
 
 
-def verify_all(candidates, parsed, domains, limit: int = 6):
+def snippet_price(candidate):
+    """Read a £ price from the search result text (used when the shop blocks page checks)."""
+    text = f"{candidate.get('title', '')} {candidate.get('snippet', '')}"
+    m = re.search(r"£\s?(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\.\d{2})?", text)
+    if not m:
+        return None
+    try:
+        v = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    return v if 20 <= v <= 100000 else None
+
+
+def embed_image(url):
+    """Download the photo on the server and embed it, so shops that block 'hotlinking' still show it.
+    Returns a data: URI, or None if the photo can't be loaded (card then shows a placeholder)."""
+    if not url or url.startswith("data:"):
+        return url
+    try:
+        r = requests.get(url, headers={"User-Agent": UA, "Referer": url}, timeout=6, stream=True)
+        if r.status_code != 200 or "image" not in r.headers.get("Content-Type", "image"):
+            return None
+        data = r.raw.read(3_000_000, decode_content=True)
+        import base64, io
+        from PIL import Image
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        img.thumbnail((600, 600))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=82)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        return None
+
+
+LOCALE_PREF = ("/en-gb", "/gb/", "/uk/", "/en-gb/", "/en/")
+
+
+def dedupe(products):
+    """Drop the same product found on different country versions of a site; prefer the UK/English page."""
+    def score(p):
+        u = p["url"].lower()
+        return (p.get("check") != "full", not any(x in u for x in LOCALE_PREF), not p.get("image"))
+    out, seen = [], set()
+    for p in sorted(products, key=score):
+        name = re.sub(r"[^a-z0-9 ]", "", (p.get("product_name") or "").lower())
+        name = re.sub(r"\b(women'?s?|mens?|femme|homme|en|in|pour|the)\b", " ", name)
+        key = (p.get("retailer"), " ".join(name.split())) if name.strip() else p["url"]
+        img_key = p.get("image")
+        if key in seen or (img_key and img_key in seen):
+            continue
+        seen.add(key)
+        if img_key:
+            seen.add(img_key)
+        out.append(p)
+    return out
+
+
+def verify_all(candidates, parsed, domains, limit: int = 12):
     verified, rejected = [], []
     with ThreadPoolExecutor(max_workers=6) as ex:
         for cand, (prod, reason) in zip(candidates, ex.map(lambda c: verify_product(c, parsed, domains), candidates)):
@@ -313,5 +375,14 @@ def verify_all(candidates, parsed, domains, limit: int = 6):
                 verified.append(prod)
             else:
                 rejected.append((cand["url"], reason))
-    verified.sort(key=lambda p: (p.get('check') != 'full', p.get('image') is None))
+    verified = dedupe(verified)
     return verified[:limit], rejected
+
+
+def finalise(products, limit: int = 6):
+    """Dedupe, keep the best 6 and embed their photos (in parallel)."""
+    products = dedupe(products)[:limit]
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for p, img in zip(products, ex.map(lambda p: embed_image(p.get("image")), products)):
+            p["image"] = img
+    return products

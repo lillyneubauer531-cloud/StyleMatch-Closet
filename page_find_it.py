@@ -138,8 +138,7 @@ def run_search(user, parsed):
         stats["reasons"][reason] = stats["reasons"].get(reason, 0) + 1
     for p in verified:
         p["why_it_fits"] = why.get(p["url"]) or fit_line(parsed, p)
-    verified.sort(key=lambda p: (p.get("check") != "full", not p.get("image")))
-    verified = verified[:6]
+    verified = shopping.finalise(verified, 6)
     stats["full"] = sum(p.get("check") == "full" for p in verified)
     stats["domain"] = sum(p.get("check") == "domain" for p in verified)
     stats["rejected"] = len(rejected) + off_list
@@ -163,7 +162,11 @@ def product_card(p, row, idx):
            if p.get("image") else
            f'<a href="{ui.esc(p["url"])}" target="_blank" style="text-decoration:none">'
            f'<div class="sm-ph" style="background:#1B2A4A;font-size:22px;color:#C9A77D">{ui.esc(p["brand"] or p["retailer"])}</div></a>')
-    price = f"£{p['price']:,.0f}" if p.get("price") else "Check price on site"
+    if p.get("price"):
+        price = f"£{p['price']:,.0f}" + (" <span style='font-size:12px;opacity:.7;font-weight:400'>(from search, check on site)</span>"
+                                         if p.get("price_source") == "search" else "")
+    else:
+        price = "Price on site"
     badge = "Official site" if p.get("official") else "Official retailer"
     if p.get("check") == "domain":
         badge += " · page protected"
