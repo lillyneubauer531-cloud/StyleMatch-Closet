@@ -2,8 +2,8 @@
 import re
 from datetime import date
 
-from core import calc
-from core.shopping import ITEM_WORDS
+import calc
+from shopping import ITEM_WORDS
 
 BODY_WORDS = ["fat", "thin", "skinny", "ugly", "my body", "my weight", "overweight", "chubby",
               "look good on me", "flattering", "my figure", "my legs", "my arms", "my stomach"]

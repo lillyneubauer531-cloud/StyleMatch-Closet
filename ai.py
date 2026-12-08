@@ -8,7 +8,7 @@ import json
 import os
 import time
 
-from core import calc, db, rules
+import calc, db, rules
 
 SYSTEM_PROMPT = """You are StyleMatch, an AI personal stylist inside the StyleMatch Closet app. You help students
 and young professionals in the UK wear more of what they own and make careful, budget-conscious

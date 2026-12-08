@@ -5,7 +5,7 @@ import os
 import re
 import sqlite3
 
-from core import db
+import db
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ITERATIONS = 200_000

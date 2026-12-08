@@ -5,7 +5,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from core import ai, calc, weather
+import ai, calc, weather
 
 NAVY, PANEL, PANEL2 = "#0B1322", "#141E33", "#1B2A4A"
 CREAM, MUTED, GOLD, BROWN, ERROR = "#F3ECDF", "#B9B1A6", "#C9A77D", "#3A2619", "#B04A3A"
@@ -135,7 +135,7 @@ def header(user):
 
 @st.dialog("Welcome to StyleMatch")
 def onboarding(user):
-    from core import db
+    import db
     st.write("StyleMatch is an AI assistant. Recommendations are AI-generated and may be imperfect. "
              "Your closet is private to you.")
     if st.button("Got it", type="primary"):
@@ -188,7 +188,7 @@ def _weather_cached(lat, lon):
 def get_weather(user):
     w, err = _weather_cached(user.get("latitude"), user.get("longitude"))
     if w is None:
-        from core import db
+        import db
         if not st.session_state.get("_weather_logged"):
             db.log_validation(user["id"], "weather", "weather_failed", err or "")
             st.session_state["_weather_logged"] = True

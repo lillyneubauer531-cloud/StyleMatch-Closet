@@ -19,8 +19,7 @@
 
 ## Put it online for free (no coding needed)
 
-1. **GitHub:** create a free account at github.com → **New repository** → name it `stylematch-closet` → set it to **Public** → **Create**. Click **"uploading an existing file"**, then drag in *everything inside this folder*, including the `core`, `views` and `.streamlit` folders. Click **Commit changes**.
-   - Hidden folders like `.streamlit` may not show on a Mac. Press `Cmd + Shift + .` in Finder to show them. The app still works without that folder; you'd only lose the theme colours.
+1. **GitHub:** create a free account at github.com → **New repository** → name it `stylematch-closet` → set it to **Public** → **Create**. Click **"uploading an existing file"**, then select **all 18 files** in this folder and drag them in. There are no sub-folders, so every browser uploads them correctly. Click **Commit changes**.
 2. **Streamlit Community Cloud:** go to share.streamlit.io → sign in with GitHub → **Create app** → choose your repository, branch `main`, main file `app.py` → **Deploy**. After 1–3 minutes you have a live link.
 3. **Free AI key (optional, recommended):** go to aistudio.google.com → **Get API key** → copy it. In Streamlit, open your app → **⋮ → Settings → Secrets** and paste:
    ```
@@ -34,7 +33,7 @@
 pip install -r requirements.txt
 streamlit run app.py
 ```
-Optionally, copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and add your key.
+Optionally, create `.streamlit/secrets.toml` with your GEMINI_API_KEY.
 
 ## Good to know
 - **Free AI limits:** the Gemini free tier allows a limited number of requests per day, resetting at 08:00 UK time. When the limit is reached, the app automatically switches to Rule-based mode, so the demo never breaks. Each team member can create their own free key. Check the current free models and limits in Google AI Studio; if a model name stops working, change `GEMINI_MODEL` there.
@@ -42,16 +41,16 @@ Optionally, copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` 
 - **Search:** DuckDuckGo search is free but can be rate-limited. If Find It says search is busy, wait a minute and try again.
 - **Privacy:** passwords are salted and hashed (PBKDF2). Every query is scoped to the logged-in user. *Delete all my data* removes the account, closet, photos and history.
 
-## Project structure
+## Project structure (all files in one folder)
 ```
 app.py                 entry point: theme, login gate, navigation
-core/db.py             SQLite database (users, items, wears, outfits, chat, checks, logs)
-core/auth.py           sign-up / log-in
-core/calc.py           all maths: cost per wear, duplicates, outfits unlocked, budget, insights
-core/rules.py          Rule-based mode: outfits, buy verdicts, safety replies, without AI
-core/ai.py             Gemini calls + JSON validation + automatic fallback
-core/weather.py        Open-Meteo weather + city lookup
-core/shopping.py       request parsing, free search, link verification
-core/ui.py             styling, header, cards
-views/*.py             the six pages + login
+db.py                  SQLite database (users, items, wears, outfits, chat, checks, logs)
+auth.py                sign-up / log-in
+calc.py                all maths: cost per wear, duplicates, outfits unlocked, budget, insights
+rules.py               Rule-based mode: outfits, buy verdicts, safety replies, without AI
+ai.py                  Gemini calls + JSON validation + automatic fallback
+weather.py             Open-Meteo weather + city lookup
+shopping.py            request parsing, free search, link verification
+ui.py                  styling, header, cards
+page_*.py              the six pages + login
 ```

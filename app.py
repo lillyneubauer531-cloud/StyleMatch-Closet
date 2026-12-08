@@ -4,8 +4,15 @@ import streamlit as st
 st.set_page_config(page_title="StyleMatch Closet", page_icon="👗", layout="wide",
                    initial_sidebar_state="collapsed")
 
-from core import db, ui  # noqa: E402
-from views import auth_view, buy, closet, find_it, insights, profile, stylist  # noqa: E402
+import db  # noqa: E402
+import ui  # noqa: E402
+import page_auth_view as auth_view  # noqa: E402
+import page_buy as buy  # noqa: E402
+import page_closet as closet  # noqa: E402
+import page_find_it as find_it  # noqa: E402
+import page_insights as insights  # noqa: E402
+import page_profile as profile  # noqa: E402
+import page_stylist as stylist  # noqa: E402
 
 ui.inject_css()
 db.init_db()
