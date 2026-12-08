@@ -63,53 +63,90 @@ def render(user):
 
     if state["results"] is None:
         with st.spinner("Searching official sites and checking every link…"):
-            state["results"], state["rejected"], state["error"] = run_search(user, parsed)
+            state["results"], state["rejected"], state["error"], state["stats"] = run_search(user, parsed)
     if state.get("error"):
         st.warning(state["error"])
     results = state["results"] or []
-    if len(results) < 1 and not state.get("error"):
-        st.warning("I couldn't find verified options right now. Try widening your budget or colours.")
+    if not results and not state.get("error"):
+        st.warning("I couldn't verify any product pages this time, so here are direct searches on official retailers.")
     if results:
-        st.caption(f"{len(results)} verified · {state.get('rejected', 0)} links rejected by our checks")
+        st.caption(f"{len(results)} options · {state.get('rejected', 0)} links rejected by our checks")
     for row in range(0, len(results), 3):
         cols = st.columns(3)
         for col, p in zip(cols, results[row:row + 3]):
             with col:
                 product_card(p, row, results.index(p))
+    if len(results) < 3:
+        st.markdown('<div class="sm-eyebrow" style="margin-top:14px">Search these official retailers directly</div>',
+                    unsafe_allow_html=True)
+        links = shopping.retailer_search_links(parsed)
+        cols = st.columns(len(links))
+        for col, (name, url) in zip(cols, links):
+            col.link_button(f"Search {name}", url, use_container_width=True)
     if results:
         st.caption("Links go to external retailer sites. Prices and stock may change. "
                    "StyleMatch doesn't earn commission on these links.")
+    stats = state.get("stats") or {}
+    with st.expander("Search details (how the checks worked)"):
+        st.markdown(
+            f"- Search queries: {', '.join(stats.get('queries', [])) or '—'}\n"
+            f"- Results found: **{stats.get('found', 0)}**\n"
+            f"- On approved official shops: **{stats.get('allowlisted', 0)}**\n"
+            f"- Fully checked (page opened, title + price checked): **{stats.get('full', 0)}**\n"
+            f"- Shop blocks automatic checks (official domain + product link only): **{stats.get('domain', 0)}**\n"
+            f"- Rejected: **{stats.get('rejected', 0)}** "
+            + (f"({', '.join(f'{k}: {v}' for k, v in stats.get('reasons', {}).items())})" if stats.get('reasons') else ""))
+        if not stats.get("found") and stats:
+            st.caption("The free search returned nothing from Streamlit's servers this time. Try again in a minute.")
 
 
 def run_search(user, parsed):
     domains = db.get_domains()
     queries = shopping.build_queries(parsed)
+    stats = {"queries": queries, "found": 0, "allowlisted": 0, "full": 0, "domain": 0,
+             "rejected": 0, "reasons": {}}
     try:
         found = shopping.search_products(queries)
     except shopping.SearchUnavailable as e:
-        return [], 0, f"Search isn't available right now ({e}). Please try again in a minute."
+        return [], 0, f"The free search is busy right now ({e}). Try again in a minute, or use the retailer links below.", stats
+    except Exception as e:  # never crash the page
+        return [], 0, f"Search hit a problem ({type(e).__name__}). Use the retailer links below.", stats
+    stats["found"] = len(found)
     candidates = [r for r in found if shopping.allowed_domain(r["url"], domains)]
     off_list = len(found) - len(candidates)
-    candidates, why = ai.shop_pick(user["id"], parsed, candidates)
+    try:
+        candidates, why = ai.shop_pick(user["id"], parsed, candidates)
+    except Exception:
+        why = {}
     verified, rejected = shopping.verify_all(candidates[:12], parsed, domains)
     if len(verified) < 2 and parsed.get("colours"):  # one retry with a wider query
         wider = dict(parsed, colours=[])
         try:
             more = shopping.search_products(shopping.build_queries(wider))
-        except shopping.SearchUnavailable:
+        except Exception:
             more = []
+        stats["found"] += len(more)
         more = [r for r in more if shopping.allowed_domain(r["url"], domains)
                 and r["url"] not in {c["url"] for c in candidates}]
+        candidates = candidates + more
         v2, r2 = shopping.verify_all(more[:8], parsed, domains)
         verified += v2
         rejected += r2
+    stats["allowlisted"] = len(candidates)
     for url, reason in rejected:
         db.log_validation(user["id"], "find_it", reason, url)
+        stats["reasons"][reason] = stats["reasons"].get(reason, 0) + 1
     for p in verified:
         p["why_it_fits"] = why.get(p["url"]) or fit_line(parsed, p)
+    verified.sort(key=lambda p: (p.get("check") != "full", not p.get("image")))
     verified = verified[:6]
-    db.add_shop_search(user["id"], parsed.get("text") or "", parsed, verified, len(rejected) + off_list)
-    return verified, len(rejected) + off_list, None
+    stats["full"] = sum(p.get("check") == "full" for p in verified)
+    stats["domain"] = sum(p.get("check") == "domain" for p in verified)
+    stats["rejected"] = len(rejected) + off_list
+    if off_list:
+        stats["reasons"]["not_allowlisted"] = stats["reasons"].get("not_allowlisted", 0) + off_list
+    db.add_shop_search(user["id"], parsed.get("text") or "", parsed, verified, stats["rejected"])
+    return verified, stats["rejected"], None, stats
 
 
 def fit_line(parsed, p):
@@ -128,6 +165,10 @@ def product_card(p, row, idx):
            f'<div class="sm-ph" style="background:#1B2A4A;font-size:22px;color:#C9A77D">{ui.esc(p["brand"] or p["retailer"])}</div></a>')
     price = f"£{p['price']:,.0f}" if p.get("price") else "Check price on site"
     badge = "Official site" if p.get("official") else "Official retailer"
+    if p.get("check") == "domain":
+        badge += " · page protected"
+    else:
+        badge += " · link checked"
     st.markdown(f'{img}<div class="sm-name">{ui.esc(p["brand"])}</div>'
                 f'<div class="sm-meta">{ui.esc(p["product_name"])}</div>'
                 f'<div class="sm-name">{price}</div>'

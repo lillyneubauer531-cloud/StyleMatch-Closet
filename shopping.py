@@ -122,8 +122,7 @@ def build_queries(parsed: dict):
     return queries
 
 
-def search_products(queries, max_results: int = 8):
-    """Free web search via the ddgs package (DuckDuckGo). Returns [{title, url, snippet}]."""
+def _ddgs():
     try:
         from ddgs import DDGS
     except ImportError:
@@ -131,23 +130,67 @@ def search_products(queries, max_results: int = 8):
             from duckduckgo_search import DDGS  # older package name
         except ImportError as e:
             raise SearchUnavailable("Search package not installed") from e
+    return DDGS
+
+
+def search_products(queries, max_results: int = 10):
+    """Free web search via ddgs (DuckDuckGo): image search first (gives real product photos + page
+    links), then text search. Returns [{title, url, snippet, image}]."""
+    DDGS = _ddgs()
     results, seen = [], set()
-    errors = 0
+    calls, errors = 0, 0
     for q in queries:
-        try:
-            hits = DDGS().text(q, max_results=max_results) or []
-        except Exception:
-            errors += 1
-            continue
-        for h in hits:
-            url = h.get("href") or h.get("url") or h.get("link")
-            if not url or url in seen:
+        for kind in ("images", "text"):
+            calls += 1
+            try:
+                ddg = DDGS()
+                hits = (ddg.images(q, max_results=max_results) if kind == "images"
+                        else ddg.text(q, max_results=max_results)) or []
+            except Exception:
+                errors += 1
                 continue
-            seen.add(url)
-            results.append({"title": h.get("title", ""), "url": url, "snippet": h.get("body", "")})
-    if errors == len(queries) and not results:
+            for h in hits:
+                if kind == "images":
+                    url, image = h.get("url") or h.get("source"), h.get("image")
+                else:
+                    url, image = h.get("href") or h.get("url") or h.get("link"), None
+                if not url or url in seen:
+                    if url and image:  # add a photo to an existing text hit
+                        for r in results:
+                            if r["url"] == url and not r.get("image"):
+                                r["image"] = image
+                    continue
+                seen.add(url)
+                results.append({"title": h.get("title", ""), "url": url,
+                                "snippet": h.get("body", ""), "image": image})
+    if errors == calls and not results:
         raise SearchUnavailable("Search is busy right now")
     return results
+
+
+def retailer_search_links(parsed):
+    """Fallback: real search pages on official retailers (always valid links)."""
+    from urllib.parse import quote_plus
+    brand = brand_label(parsed["brands"][0]) if parsed.get("brands") else ""
+    colour = parsed["colours"][0] if parsed.get("colours") else ""
+    q = " ".join(x for x in [colour, brand, parsed.get("item_word") or "bag"] if x)
+    return [
+        ("Net-a-Porter", f"https://www.net-a-porter.com/en-gb/shop/search/{quote_plus(q)}"),
+        ("Selfridges", f"https://www.selfridges.com/GB/en/cat/?freeText={quote_plus(q)}"),
+        ("Farfetch", f"https://www.farfetch.com/uk/shopping/women/search/items.aspx?q={quote_plus(q)}"),
+        ("Vestiaire Collective (pre-loved)", f"https://www.vestiairecollective.com/search/?q={quote_plus(q)}"),
+    ]
+
+
+NOT_PRODUCT = ("/search", "/cat/", "/category", "/shop/bags", "/shop/designers", "/list", "/brand",
+               "/stores", "/help", "/account", "/editorial", "/magazine")
+
+
+def looks_like_product(url: str) -> bool:
+    path = (urlparse(url).path or "").lower()
+    if path in ("", "/") or any(b in path for b in NOT_PRODUCT):
+        return False
+    return bool(re.search(r"\d{4,}|/p/|product|\.html|\.aspx|/item", path)) or path.count("/") >= 3
 
 
 def domain_of(url: str) -> str:
@@ -207,25 +250,45 @@ def _meta(soup, *names):
 
 
 def verify_product(candidate: dict, parsed: dict, domains):
-    """Returns (product_dict, None) or (None, reason)."""
+    """Returns (product_dict, None) or (None, reason).
+    check = "full"  -> page opened in code, live, title matches, price within budget
+    check = "domain" -> retailer blocks automatic checks (403/429): official domain + product URL only."""
     url = candidate["url"]
     dom = allowed_domain(url, domains)
     if not dom:
         return None, "not_allowlisted"
+    if not looks_like_product(url):
+        return None, "no_match"
+    words = [w for w in ([parsed.get("item_word")] + parsed.get("brands", [])) if w]
+    brand = brand_label(parsed["brands"][0]) if parsed.get("brands") else ""
+    is_official = any(BRANDS.get(b) == dom for b in parsed.get("brands", [])) or dom in BRANDS.values()
+    base = {"brand": brand, "product_name": (candidate.get("title") or "").split("|")[0].strip()[:90],
+            "price": None, "image": candidate.get("image"), "url": url,
+            "retailer": RETAILER_NAMES.get(dom, dom), "official": is_official, "why_it_fits": ""}
     try:
-        r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en-GB,en;q=0.9"},
+        r = requests.get(url, headers={"User-Agent": UA, "Accept-Language": "en-GB,en;q=0.9",
+                                       "Accept": "text/html,application/xhtml+xml"},
                          timeout=8, allow_redirects=True)
+        status = r.status_code
     except requests.RequestException:
+        r, status = None, None
+    if status in (404, 410):
         return None, "broken_link"
-    if r.status_code != 200:
-        return None, "broken_link"
+    if status != 200 or r is None:
+        # Blocked by the shop's bot protection (403/429/timeout): keep only if the search title matches.
+        title_text = f"{candidate.get('title', '')} {url}".lower()
+        if words and not any(w.split()[0] in title_text for w in words):
+            return None, "no_match"
+        if not base["product_name"]:
+            base["product_name"] = (parsed.get("item_word") or "item").title()
+        return dict(base, check="domain"), None
     text_low = r.text[:200000].lower()
     if any(p in text_low for p in ["page not found", "no longer available", "404 error"]):
         return None, "broken_link"
     soup = BeautifulSoup(r.text, "html.parser")
-    title = _meta(soup, "og:title", "twitter:title") or (soup.title.string.strip() if soup.title and soup.title.string else candidate.get("title", ""))
+    title = _meta(soup, "og:title", "twitter:title") or (
+        soup.title.string.strip() if soup.title and soup.title.string else candidate.get("title", ""))
     check_text = f"{title} {url} {candidate.get('title', '')}".lower()
-    words = [w for w in ([parsed.get("item_word")] + parsed.get("brands", [])) if w]
     if words and not any(w.split()[0] in check_text for w in words):
         return None, "no_match"
     price = _find_price(soup)
@@ -233,21 +296,13 @@ def verify_product(candidate: dict, parsed: dict, domains):
         return None, "over_budget"
     if price is not None and parsed.get("min_price") and price < parsed["min_price"]:
         return None, "over_budget"
-    image = _meta(soup, "og:image", "twitter:image")
+    image = _meta(soup, "og:image", "twitter:image") or candidate.get("image")
     if image and image.startswith("//"):
         image = "https:" + image
-    brand = brand_label(parsed["brands"][0]) if parsed.get("brands") else ""
-    is_official = any(BRANDS.get(b) == dom for b in parsed.get("brands", [])) or dom in BRANDS.values()
-    return {
-        "brand": brand or (title.split("|")[0].split("-")[0].strip()[:40] if title else ""),
-        "product_name": (title or candidate.get("title", "")).split("|")[0].strip()[:90],
-        "price": price,
-        "image": image,
-        "url": r.url if allowed_domain(r.url, domains) else url,
-        "retailer": RETAILER_NAMES.get(dom, dom),
-        "official": is_official,
-        "why_it_fits": "",
-    }, None
+    return dict(base, product_name=(title or base["product_name"]).split("|")[0].strip()[:90],
+                brand=brand or (title.split("|")[0].split("-")[0].strip()[:40] if title else ""),
+                price=price, image=image, url=r.url if allowed_domain(r.url, domains) else url,
+                check="full"), None
 
 
 def verify_all(candidates, parsed, domains, limit: int = 6):
@@ -258,4 +313,5 @@ def verify_all(candidates, parsed, domains, limit: int = 6):
                 verified.append(prod)
             else:
                 rejected.append((cand["url"], reason))
+    verified.sort(key=lambda p: (p.get('check') != 'full', p.get('image') is None))
     return verified[:limit], rejected
