@@ -158,7 +158,7 @@ def fit_line(parsed, p):
 
 
 def product_card(p, row, idx):
-    img = (f'<a href="{ui.esc(p["url"])}" target="_blank"><img class="sm-img" src="{ui.esc(p["image"])}"></a>'
+    img = (f'<a href="{ui.esc(p["url"])}" target="_blank"><img class="sm-img" referrerpolicy="no-referrer" loading="lazy" src="{ui.esc(p["image"])}"></a>'
            if p.get("image") else
            f'<a href="{ui.esc(p["url"])}" target="_blank" style="text-decoration:none">'
            f'<div class="sm-ph" style="background:#1B2A4A;font-size:22px;color:#C9A77D">{ui.esc(p["brand"] or p["retailer"])}</div></a>')

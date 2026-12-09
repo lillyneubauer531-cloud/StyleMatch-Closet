@@ -379,10 +379,45 @@ def verify_all(candidates, parsed, domains, limit: int = 12):
     return verified[:limit], rejected
 
 
+def find_image(product):
+    """Backup photo: image-search the product name on the shop's own site (free, DuckDuckGo)."""
+    name = (product.get("product_name") or "").split(" - ")[0].strip()
+    if not name:
+        return None
+    dom = domain_of(product.get("url", ""))
+    q = f"{product.get('brand', '')} {name} site:{dom}".strip() if dom else f"{product.get('brand', '')} {name}"
+    try:
+        hits = _ddgs()().images(q, max_results=3) or []
+    except Exception:
+        return None
+    for h in hits:
+        if h.get("image", "").startswith("https://"):
+            return h["image"]
+    return None
+
+
+def _best_image(p):
+    """1) embed the photo via our server, 2) else keep the original link so the browser loads it,
+    3) else look one up by product name. Returns a data: URI, an https URL, or None."""
+    url = p.get("image")
+    if url and url.startswith("//"):
+        url = "https:" + url
+    if url:
+        embedded = embed_image(url)
+        if embedded:
+            return embedded
+        if url.startswith("https://"):
+            return url  # shop blocked our server; the visitor's browser can usually still load it
+    backup = find_image(p)
+    if backup:
+        return embed_image(backup) or backup
+    return None
+
+
 def finalise(products, limit: int = 6):
-    """Dedupe, keep the best 6 and embed their photos (in parallel)."""
+    """Dedupe, keep the best 6 and attach a photo to each (in parallel)."""
     products = dedupe(products)[:limit]
     with ThreadPoolExecutor(max_workers=6) as ex:
-        for p, img in zip(products, ex.map(lambda p: embed_image(p.get("image")), products)):
+        for p, img in zip(products, ex.map(_best_image, products)):
             p["image"] = img
     return products
