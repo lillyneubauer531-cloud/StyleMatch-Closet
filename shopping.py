@@ -380,19 +380,28 @@ def verify_all(candidates, parsed, domains, limit: int = 12):
 
 
 def find_image(product):
-    """Backup photo: image-search the product name on the shop's own site (free, DuckDuckGo)."""
+    """Backup photo: image-search the product name, but ONLY accept a photo whose page is on the
+    same shop's site and whose title matches the product. Otherwise no photo (placeholder)."""
     name = (product.get("product_name") or "").split(" - ")[0].strip()
-    if not name:
-        return None
     dom = domain_of(product.get("url", ""))
-    q = f"{product.get('brand', '')} {name} site:{dom}".strip() if dom else f"{product.get('brand', '')} {name}"
+    if not name or not dom:
+        return None
+    key_words = [w for w in re.findall(r"[a-z]{4,}", name.lower())
+                 if w not in ("shoes", "women", "leather", "black", "saint", "laurent")][:2]
+    if not key_words:  # generic name like "SHOES FOR WOMEN": too vague to match a photo safely
+        return None
     try:
-        hits = _ddgs()().images(q, max_results=3) or []
+        hits = _ddgs()().images(f"{product.get('brand', '')} {name} site:{dom}", max_results=10) or []
     except Exception:
         return None
     for h in hits:
-        if h.get("image", "").startswith("https://"):
-            return h["image"]
+        page = h.get("url") or h.get("source") or ""
+        img = h.get("image") or ""
+        page_dom = domain_of(page)
+        title = (h.get("title") or "").lower()
+        if (img.startswith("https://") and (page_dom == dom or page_dom.endswith("." + dom))
+                and all(w in title or w in page.lower() for w in key_words)):
+            return img
     return None
 
 
